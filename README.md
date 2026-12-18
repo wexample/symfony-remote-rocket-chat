@@ -1,6 +1,6 @@
 # symfony-remote-rocket-chat
 
-Version: 2.0.15
+Version: 2.0.16
 
 Rocket.Chat REST client for Symfony, built on wexample/php-api and declared as a symfony-remote client
 
