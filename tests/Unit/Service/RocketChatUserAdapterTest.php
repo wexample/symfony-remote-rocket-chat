@@ -2,14 +2,10 @@
 
 namespace Wexample\SymfonyRemoteRocketChat\Tests\Unit\Service;
 
-use GuzzleHttp\Client as GuzzleClient;
-use GuzzleHttp\Handler\MockHandler;
-use GuzzleHttp\HandlerStack;
-use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
-use Psr\Http\Message\RequestInterface;
 use stdClass;
+use Wexample\PhpApi\Class\MockTransport;
 use Wexample\SymfonyDataSync\Class\FieldMapping;
 use Wexample\SymfonyDataSync\Class\LinkRecord;
 use Wexample\SymfonyDataSync\Class\MatchRule\ExactFieldRule;
@@ -29,31 +25,24 @@ use Wexample\SymfonyRemoteRocketChat\Service\RocketChatUserAdapter;
 
 class RocketChatUserAdapterTest extends TestCase
 {
-    /**
-     * @var array<int, array{request: RequestInterface}>
-     */
-    private array $history = [];
-
-    private MockHandler $handler;
+    private MockTransport $transport;
 
     private RocketChatUserAdapter $adapter;
 
     protected function setUp(): void
     {
-        $this->handler = new MockHandler();
-        $stack = HandlerStack::create($this->handler);
-        $stack->push(Middleware::history($this->history));
+        $this->transport = new MockTransport();
         $this->adapter = new RocketChatUserAdapter(new RocketChatClient(
             'https://chat.example.test',
             'token',
-            new GuzzleClient(['base_uri' => 'https://chat.example.test/', 'handler' => $stack]),
+            $this->transport,
             [RocketChatClient::HEADER_USER_ID => 'bot'],
         ));
     }
 
     public function testUsersBecomeFlatRemoteItems(): void
     {
-        $this->handler->append($this->answer(['users' => [$this->user('u1', 'ada', 'ada@example.test', ['user'])], 'total' => 1]));
+        $this->transport->append($this->answer(['users' => [$this->user('u1', 'ada', 'ada@example.test', ['user'])], 'total' => 1]));
 
         $items = iterator_to_array($this->adapter->list(), false);
 
@@ -69,17 +58,17 @@ class RocketChatUserAdapterTest extends TestCase
 
     public function testAnUnknownIdIsAbsentButAnOutageRaises(): void
     {
-        $this->handler->append(new Response(400, [], json_encode(['success' => false, 'error' => 'User not found.'])));
+        $this->transport->append(new Response(400, [], json_encode(['success' => false, 'error' => 'User not found.'])));
         $this->assertNull($this->adapter->get('missing'));
 
-        $this->handler->append(new Response(503));
+        $this->transport->append(new Response(503));
         $this->expectException(RocketChatException::class);
         $this->adapter->get('u1');
     }
 
     public function testUsersAreFoundByEmailAndByUsername(): void
     {
-        $this->handler->append(
+        $this->transport->append(
             $this->answer(['users' => [$this->user('u1', 'ada', 'ada@example.test')]]),
             $this->answer(['user' => $this->user('u2', 'bob', 'bob@example.test')]),
         );
@@ -94,11 +83,11 @@ class RocketChatUserAdapterTest extends TestCase
 
     public function testACreatedUserGetsARandomPasswordToChange(): void
     {
-        $this->handler->append($this->answer(['user' => $this->user('u9', 'cid', 'cid@example.test')]));
+        $this->transport->append($this->answer(['user' => $this->user('u9', 'cid', 'cid@example.test')]));
 
         $item = $this->adapter->create(['username' => 'cid', 'email' => 'cid@example.test', 'name' => 'Cid']);
 
-        $body = json_decode((string) $this->history[0]['request']->getBody(), true);
+        $body = json_decode((string) $this->transport->getRequests()[0]->getBody(), true);
         $this->assertSame('u9', $item->id);
         $this->assertSame(32, strlen($body['password']));
         $this->assertTrue($body['requirePasswordChange']);
@@ -106,19 +95,19 @@ class RocketChatUserAdapterTest extends TestCase
 
     public function testDisablingDeactivatesTheAccount(): void
     {
-        $this->handler->append($this->answer(['user' => $this->user('u1', 'ada', 'ada@example.test')]));
+        $this->transport->append($this->answer(['user' => $this->user('u1', 'ada', 'ada@example.test')]));
 
         $this->adapter->disable('u1');
 
-        $this->assertSame('/api/v1/users.setActiveStatus', $this->history[0]['request']->getUri()->getPath());
-        $this->assertSame(['userId' => 'u1', 'activeStatus' => false], json_decode((string) $this->history[0]['request']->getBody(), true));
+        $this->assertSame('/api/v1/users.setActiveStatus', $this->transport->getRequests()[0]->getUri()->getPath());
+        $this->assertSame(['userId' => 'u1', 'activeStatus' => false], json_decode((string) $this->transport->getRequests()[0]->getBody(), true));
     }
 
     public function testAUserDefinitionPlansTheLegacyCases(): void
     {
         // Ada matches by email (other username), Bob has no account, a stale
         // id points nowhere, and the bot is protected.
-        $this->handler->append($this->answer(['users' => [
+        $this->transport->append($this->answer(['users' => [
             $this->user('rc-ada', 'ada_l', 'ADA@example.test'),
             $this->user('rc-cat', 'rocket.cat', 'cat@example.test', ['bot']),
         ], 'total' => 2]));
@@ -151,7 +140,7 @@ class RocketChatUserAdapterTest extends TestCase
                 'operation' => $relation->operation->value,
             ], $plan->relations), 'operation', 'local')
         );
-        $this->assertCount(1, $this->history);
+        $this->assertCount(1, $this->transport->getRequests());
     }
 
     private function answer(array $data): Response
@@ -166,7 +155,7 @@ class RocketChatUserAdapterTest extends TestCase
 
     private function queryOf(int $index): array
     {
-        parse_str($this->history[$index]['request']->getUri()->getQuery(), $query);
+        parse_str($this->transport->getRequests()[$index]->getUri()->getQuery(), $query);
 
         return $query;
     }

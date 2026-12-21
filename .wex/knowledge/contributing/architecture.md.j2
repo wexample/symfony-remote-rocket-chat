@@ -9,4 +9,4 @@
 
 The bundle registers {{ path("src/Service/RocketChatUserAdapter.php") }}; the client itself is declared by the application under `wexample_symfony_remote.clients`. The adapter flattens a user into `RemoteItem` fields, reads a refused lookup by id as absence (Rocket.Chat answers an unknown id with an error, not an empty result) while letting an outage raise, searches by email through `users.list`'s `query` parameter with the address lowercased as Rocket.Chat stores it, and creates accounts with a random password to change.
 
-Tests: {{ path("tests/Unit/Class/RocketChatClientTest.php") }} answers from a Guzzle `MockHandler`, and builds the client once through `symfony-remote`'s `ApiClientFactory` to check the configuration path end to end.
+Tests: {{ path("tests/Unit/Class/RocketChatClientTest.php") }} answers from php-api's `MockTransport`, and builds the client once through `symfony-remote`'s `ApiClientFactory` to check the configuration path end to end.

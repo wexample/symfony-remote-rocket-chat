@@ -2,13 +2,10 @@
 
 namespace Wexample\SymfonyRemoteRocketChat\Tests\Unit\Class;
 
-use GuzzleHttp\Client as GuzzleClient;
-use GuzzleHttp\Handler\MockHandler;
-use GuzzleHttp\HandlerStack;
-use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
+use Wexample\PhpApi\Class\MockTransport;
 use Wexample\PhpApi\Common\ClientOptions;
 use Wexample\PhpRemote\Class\ApiClientFactory;
 use Wexample\PhpRemote\Class\ApiClientRemote;
@@ -20,22 +17,16 @@ use Wexample\SymfonyRemoteRocketChat\Exception\RocketChatException;
 
 class RocketChatClientTest extends TestCase
 {
-    /**
-     * @var array<int, array{request: RequestInterface}>
-     */
-    private array $history = [];
-
-    private MockHandler $handler;
+    private MockTransport $transport;
 
     protected function setUp(): void
     {
-        $this->history = [];
-        $this->handler = new MockHandler();
+        $this->transport = new MockTransport();
     }
 
     public function testTheTokenTravelsInRocketChatHeadersNotAsBearer(): void
     {
-        $this->handler->append($this->answer(['_id' => 'bot', 'username' => 'wexbot']));
+        $this->transport->append($this->answer(['_id' => 'bot', 'username' => 'wexbot']));
 
         $this->assertSame('wexbot', $this->client()->me()['username']);
 
@@ -48,7 +39,7 @@ class RocketChatClientTest extends TestCase
 
     public function testListingFollowsPagesUntilTheTotal(): void
     {
-        $this->handler->append(
+        $this->transport->append(
             $this->answer(['users' => $this->users(0, 100), 'total' => 130]),
             $this->answer(['users' => $this->users(100, 30), 'total' => 130]),
         );
@@ -58,22 +49,22 @@ class RocketChatClientTest extends TestCase
         $this->assertCount(130, $users);
         $this->assertSame('user129', $users[129]['username']);
         $this->assertSame(['offset=0&count=100', 'offset=100&count=100'], array_map(
-            static fn (array $entry): string => $entry['request']->getUri()->getQuery(),
-            $this->history
+            static fn (RequestInterface $request): string => $request->getUri()->getQuery(),
+            $this->transport->getRequests()
         ));
     }
 
     public function testListingStopsOnAnEmptyPage(): void
     {
-        $this->handler->append($this->answer(['groups' => []]));
+        $this->transport->append($this->answer(['groups' => []]));
 
         $this->assertSame([], iterator_to_array($this->client()->listGroups(), false));
-        $this->assertCount(1, $this->history);
+        $this->assertCount(1, $this->transport->getRequests());
     }
 
     public function testARefusalCarriesRocketChatReason(): void
     {
-        $this->handler->append(new Response(400, [], json_encode(['success' => false, 'error' => 'Username is already in use'])));
+        $this->transport->append(new Response(400, [], json_encode(['success' => false, 'error' => 'Username is already in use'])));
 
         try {
             $this->client()->createUser('ada', 'ada@example.test', 'Ada', 'temporary');
@@ -86,7 +77,7 @@ class RocketChatClientTest extends TestCase
 
     public function testASuccessFlagSetToFalseIsARefusalToo(): void
     {
-        $this->handler->append($this->answer(['error' => 'Room not found'], false));
+        $this->transport->append($this->answer(['error' => 'Room not found'], false));
 
         $this->expectException(RocketChatException::class);
         $this->expectExceptionMessage('Room not found');
@@ -96,7 +87,7 @@ class RocketChatClientTest extends TestCase
 
     public function testAnOutageIsTransient(): void
     {
-        $this->handler->append(new Response(503));
+        $this->transport->append(new Response(503));
 
         try {
             $this->client()->getUser('u1');
@@ -108,7 +99,7 @@ class RocketChatClientTest extends TestCase
 
     public function testUsersAreCreatedWithAPasswordToChange(): void
     {
-        $this->handler->append($this->answer(['user' => ['_id' => 'u1']]));
+        $this->transport->append($this->answer(['user' => ['_id' => 'u1']]));
 
         $this->client()->createUser('ada', 'ada@example.test', 'Ada', 'temporary', extra: ['roles' => ['user']]);
 
@@ -124,7 +115,7 @@ class RocketChatClientTest extends TestCase
 
     public function testMessagesArePostedToTheGivenChannel(): void
     {
-        $this->handler->append($this->answer(['message' => ['_id' => 'm1', 'msg' => 'Hello']]));
+        $this->transport->append($this->answer(['message' => ['_id' => 'm1', 'msg' => 'Hello']]));
 
         $message = $this->client()->postMessage('@ada', 'Hello');
 
@@ -145,10 +136,8 @@ class RocketChatClientTest extends TestCase
             headers: [RocketChatClient::HEADER_USER_ID => 'bot'],
             options: new ClientOptions(timeout: 10.0),
         );
-        $stack = HandlerStack::create($this->handler);
-        $stack->push(Middleware::history($this->history));
-        $client = (new ApiClientFactory($stack))->create($definition);
-        $this->handler->append($this->answer(['_id' => 'bot']));
+        $client = (new ApiClientFactory($this->transport))->create($definition);
+        $this->transport->append($this->answer(['_id' => 'bot']));
 
         $status = (new RemoteRegistry([new ApiClientRemote($definition, $client)]))->check('rocket_chat');
 
@@ -159,13 +148,11 @@ class RocketChatClientTest extends TestCase
 
     private function client(): RocketChatClient
     {
-        $stack = HandlerStack::create($this->handler);
-        $stack->push(Middleware::history($this->history));
 
         return new RocketChatClient(
             'https://chat.example.test',
             'token',
-            new GuzzleClient(['base_uri' => 'https://chat.example.test/', 'handler' => $stack]),
+            $this->transport,
             [RocketChatClient::HEADER_USER_ID => 'bot'],
         );
     }
@@ -188,6 +175,6 @@ class RocketChatClientTest extends TestCase
 
     private function lastRequest(): RequestInterface
     {
-        return end($this->history)['request'];
+        return $this->transport->getLastRequest();
     }
 }
