@@ -83,9 +83,19 @@ class RocketChatClient extends AbstractApiClient
      */
     public function findUsersByEmail(string $email): array
     {
-        return $this->call(HttpMethod::GET, 'users.list', ['query' => [
-            'query' => json_encode(['emails.address' => mb_strtolower(trim($email))], JSON_THROW_ON_ERROR),
+        $email = mb_strtolower(trim($email));
+        $users = $this->call(HttpMethod::GET, 'users.list', ['query' => [
+            'query' => json_encode(['emails.address' => $email], JSON_THROW_ON_ERROR),
         ]])['users'] ?? [];
+
+        // A server that leaves `query` out answers its first users, whatever their address: only the holders are returned.
+        return array_values(array_filter(
+            $users,
+            static fn (array $user): bool => in_array($email, array_map(
+                static fn (mixed $address): string => mb_strtolower((string) $address),
+                array_column($user['emails'] ?? [], 'address')
+            ), true)
+        ));
     }
 
     /**
@@ -247,7 +257,11 @@ class RocketChatClient extends AbstractApiClient
             ]]);
             $items = $page[$itemsKey] ?? [];
 
-            yield from $items;
+            // One by one, keyed in a row: `yield from` would hand each page under the keys of the one before,
+            // and a listing read as an array would hold no more than a page.
+            foreach ($items as $item) {
+                yield $item;
+            }
 
             $offset += count($items);
         } while ([] !== $items && $offset < ($page['total'] ?? PHP_INT_MAX));

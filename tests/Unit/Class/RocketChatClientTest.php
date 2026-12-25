@@ -54,6 +54,32 @@ class RocketChatClientTest extends TestCase
         ));
     }
 
+    public function testAListingReadAsAnArrayHoldsEveryPage(): void
+    {
+        $this->transport->append(
+            $this->answer(['users' => $this->users(0, 100), 'total' => 130]),
+            $this->answer(['users' => $this->users(100, 30), 'total' => 130]),
+        );
+
+        // With its keys, as `iterator_to_array()` reads unless told otherwise: a page must not take the keys of the one before.
+        $users = iterator_to_array($this->client()->listUsers());
+
+        $this->assertCount(130, $users);
+        $this->assertSame(['user0', 'user129'], [$users[0]['username'], $users[129]['username']]);
+    }
+
+    public function testOnlyTheHoldersOfAnAddressAreFoundWhateverTheServerAnswers(): void
+    {
+        // A server that leaves `query` out answers its first users, whoever they are.
+        $this->transport->append($this->answer(['users' => [
+            ['_id' => 'u1', 'username' => 'bob', 'emails' => [['address' => 'bob@example.test']]],
+            ['_id' => 'u2', 'username' => 'ada', 'emails' => [['address' => 'old@example.test'], ['address' => 'ada@example.test']]],
+            ['_id' => 'u3', 'username' => 'bot'],
+        ]]));
+
+        $this->assertSame(['u2'], array_column($this->client()->findUsersByEmail(' Ada@Example.test '), '_id'));
+    }
+
     public function testListingStopsOnAnEmptyPage(): void
     {
         $this->transport->append($this->answer(['groups' => []]));
